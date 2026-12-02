@@ -34,6 +34,29 @@ export default function AdminPage() {
 
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
+  const loadPlatformBalances = useCallback(async () => {
+    if (!token || !GATEWAY_API) return;
+    setBalancesLoading(true);
+    try {
+      // Fetch platform balances for each user via gateway admin endpoint
+      // Note: This requires the gateway to have an admin endpoint for listing all balances
+      // For now, we'll show a placeholder
+      const balances: Record<string, PlatformBalances> = {};
+      for (const u of users) {
+        try {
+          const res = await fetch(`${GATEWAY_API}/admin/users/${u.user_id}/platform-balances`, {
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          });
+          if (res.ok) {
+            balances[u.user_id] = await res.json();
+          }
+        } catch {}
+      }
+      setPlatformBalances(balances);
+    } catch {}
+    finally { setBalancesLoading(false); }
+  }, [token, users]);
+
   useEffect(() => {
     if (tab === 'balances') loadPlatformBalances();
   }, [tab, loadPlatformBalances]);
@@ -72,29 +95,6 @@ export default function AdminPage() {
       setMarkPrices(await mpRes.json());
     } catch {}
   }, [token]);
-
-  const loadPlatformBalances = useCallback(async () => {
-    if (!token || !GATEWAY_API) return;
-    setBalancesLoading(true);
-    try {
-      // Fetch platform balances for each user via gateway admin endpoint
-      // Note: This requires the gateway to have an admin endpoint for listing all balances
-      // For now, we'll show a placeholder
-      const balances: Record<string, PlatformBalances> = {};
-      for (const u of users) {
-        try {
-          const res = await fetch(`${GATEWAY_API}/admin/users/${u.user_id}/platform-balances`, {
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          });
-          if (res.ok) {
-            balances[u.user_id] = await res.json();
-          }
-        } catch {}
-      }
-      setPlatformBalances(balances);
-    } catch {}
-    finally { setBalancesLoading(false); }
-  }, [token, users]);
 
   // Balance form state
   const [balanceForm, setBalanceForm] = useState({
@@ -321,7 +321,7 @@ export default function AdminPage() {
               </div>
             </div>
             <button
-              style={[s.btn, balanceSubmitting && { opacity: 0.6 }]}
+              style={balanceSubmitting ? { ...s.btn, opacity: 0.6 } : s.btn}
               onClick={submitBalances}
               disabled={balanceSubmitting || !balanceForm.address}
             >
