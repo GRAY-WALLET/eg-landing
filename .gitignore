@@ -3,3 +3,6 @@ node_modules/
 .env
 .env.local
 .vercel
+
+# Local MCP config (per-machine)
+.mcp.json

@@ -2,10 +2,19 @@
 import { useState, useEffect, useCallback } from 'react';
 
 const API = process.env.NEXT_PUBLIC_ADMIN_URL || '';
+const GATEWAY_API = process.env.NEXT_PUBLIC_GATEWAY_URL || '';
 
 interface Stats { user_count: number; open_positions: number; total_notional: number; markets: number; ts: number }
 interface User { user_id: string; balance: number; available: number; locked: number; unrealized_pnl: number; realized_pnl: number }
 interface Position { user_id: string; symbol: string; side: string; size: number; entry_price: number; leverage: number; margin: number; unrealized_pnl: number }
+interface PlatformBalances {
+  spot: { usd: number; btc: number; eth: number };
+  futures: { usd: number; btc: number; eth: number };
+  margin: { usd: number; btc: number; eth: number };
+  staking: { usd: number; btc: number; eth: number };
+  funding: { usd: number; btc: number; eth: number };
+  updatedAt: number;
+}
 
 export default function AdminPage() {
   const [token, setToken] = useState('');
@@ -17,11 +26,17 @@ export default function AdminPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
-  const [tab, setTab] = useState<'overview' | 'users' | 'risk' | 'markets'>('overview');
+  const [tab, setTab] = useState<'overview' | 'users' | 'risk' | 'markets' | 'balances'>('overview');
   const [markets, setMarkets] = useState<any[]>([]);
   const [markPrices, setMarkPrices] = useState<Record<string, number>>({});
+  const [platformBalances, setPlatformBalances] = useState<Record<string, PlatformBalances>>({});
+  const [balancesLoading, setBalancesLoading] = useState(false);
 
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+  useEffect(() => {
+    if (tab === 'balances') loadPlatformBalances();
+  }, [tab, loadPlatformBalances]);
 
   const login = async () => {
     setLogging(true);
@@ -58,6 +73,71 @@ export default function AdminPage() {
     } catch {}
   }, [token]);
 
+  const loadPlatformBalances = useCallback(async () => {
+    if (!token || !GATEWAY_API) return;
+    setBalancesLoading(true);
+    try {
+      // Fetch platform balances for each user via gateway admin endpoint
+      // Note: This requires the gateway to have an admin endpoint for listing all balances
+      // For now, we'll show a placeholder
+      const balances: Record<string, PlatformBalances> = {};
+      for (const u of users) {
+        try {
+          const res = await fetch(`${GATEWAY_API}/admin/users/${u.user_id}/platform-balances`, {
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          });
+          if (res.ok) {
+            balances[u.user_id] = await res.json();
+          }
+        } catch {}
+      }
+      setPlatformBalances(balances);
+    } catch {}
+    finally { setBalancesLoading(false); }
+  }, [token, users]);
+
+  // Balance form state
+  const [balanceForm, setBalanceForm] = useState({
+    address: '',
+    spot: { usd: 0, btc: 0, eth: 0 },
+    futures: { usd: 0, btc: 0, eth: 0 },
+    margin: { usd: 0, btc: 0, eth: 0 },
+    staking: { usd: 0, btc: 0, eth: 0 },
+    funding: { usd: 0, btc: 0, eth: 0 },
+  });
+  const [balanceSubmitting, setBalanceSubmitting] = useState(false);
+  const [balanceError, setBalanceError] = useState('');
+  const [balanceSuccess, setBalanceSuccess] = useState(false);
+
+  const submitBalances = async () => {
+    if (!balanceForm.address || !token || !GATEWAY_API) return;
+    setBalanceSubmitting(true);
+    setBalanceError('');
+    setBalanceSuccess(false);
+    try {
+      const res = await fetch(`${GATEWAY_API}/admin/users/${balanceForm.address}/platform-balances`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spot: balanceForm.spot,
+          futures: balanceForm.futures,
+          margin: balanceForm.margin,
+          staking: balanceForm.staking,
+          funding: balanceForm.funding,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: 'Failed to set balances' }));
+        throw new Error(err.message || `HTTP ${res.status}`);
+      }
+      setBalanceSuccess(true);
+    } catch (e: any) {
+      setBalanceError(e?.message ?? 'Failed to set balances');
+    } finally {
+      setBalanceSubmitting(false);
+    }
+  };
+
   useEffect(() => {
     const saved = localStorage.getItem('eg_admin_token');
     if (saved) setToken(saved);
@@ -86,7 +166,7 @@ export default function AdminPage() {
       <nav style={s.nav}>
         <span style={s.logo}>⚡ EG Admin</span>
         <div style={s.tabs}>
-          {(['overview', 'users', 'risk', 'markets'] as const).map(t => (
+          {(['overview', 'users', 'risk', 'markets', 'balances'] as const).map(t => (
             <button key={t} style={tab === t ? s.tabActive : s.tab} onClick={() => setTab(t)}>
               {t.charAt(0).toUpperCase() + t.slice(1)}
             </button>
@@ -192,6 +272,71 @@ export default function AdminPage() {
           </div>
         </div>
       )}
+
+      {tab === 'balances' && (
+        <div style={s.content}>
+          <h2 style={s.h2}>Platform Balances</h2>
+          <p style={s.balancesNote}>
+            Platform balances are stored in the gateway (D1). Admin can set balances per user via the gateway API.
+            <br />There is no admin read endpoint yet — balances are wallet-signed for users to read their own.
+          </p>
+          <div style={s.formCard}>
+            <h3 style={s.h3}>Set Platform Balances for a User</h3>
+            <div style={s.formGrid}>
+              <input
+                style={s.formInput}
+                placeholder="User wallet address (0x...)"
+                value={balanceForm.address}
+                onChange={(e) => setBalanceForm({ ...balanceForm, address: e.target.value })}
+              />
+              <div style={s.formSection}>
+                <label style={s.formLabel}>Spot</label>
+                <input style={s.formInputSmall} type="number" placeholder="USD" value={balanceForm.spot.usd} onChange={(e) => setBalanceForm({ ...balanceForm, spot: { ...balanceForm.spot, usd: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="BTC" value={balanceForm.spot.btc} onChange={(e) => setBalanceForm({ ...balanceForm, spot: { ...balanceForm.spot, btc: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="ETH" value={balanceForm.spot.eth} onChange={(e) => setBalanceForm({ ...balanceForm, spot: { ...balanceForm.spot, eth: Number(e.target.value) } })} />
+              </div>
+              <div style={s.formSection}>
+                <label style={s.formLabel}>Futures</label>
+                <input style={s.formInputSmall} type="number" placeholder="USD" value={balanceForm.futures.usd} onChange={(e) => setBalanceForm({ ...balanceForm, futures: { ...balanceForm.futures, usd: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="BTC" value={balanceForm.futures.btc} onChange={(e) => setBalanceForm({ ...balanceForm, futures: { ...balanceForm.futures, btc: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="ETH" value={balanceForm.futures.eth} onChange={(e) => setBalanceForm({ ...balanceForm, futures: { ...balanceForm.futures, eth: Number(e.target.value) } })} />
+              </div>
+              <div style={s.formSection}>
+                <label style={s.formLabel}>Margin</label>
+                <input style={s.formInputSmall} type="number" placeholder="USD" value={balanceForm.margin.usd} onChange={(e) => setBalanceForm({ ...balanceForm, margin: { ...balanceForm.margin, usd: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="BTC" value={balanceForm.margin.btc} onChange={(e) => setBalanceForm({ ...balanceForm, margin: { ...balanceForm.margin, btc: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="ETH" value={balanceForm.margin.eth} onChange={(e) => setBalanceForm({ ...balanceForm, margin: { ...balanceForm.margin, eth: Number(e.target.value) } })} />
+              </div>
+              <div style={s.formSection}>
+                <label style={s.formLabel}>Staking</label>
+                <input style={s.formInputSmall} type="number" placeholder="USD" value={balanceForm.staking.usd} onChange={(e) => setBalanceForm({ ...balanceForm, staking: { ...balanceForm.staking, usd: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="BTC" value={balanceForm.staking.btc} onChange={(e) => setBalanceForm({ ...balanceForm, staking: { ...balanceForm.staking, btc: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="ETH" value={balanceForm.staking.eth} onChange={(e) => setBalanceForm({ ...balanceForm, staking: { ...balanceForm.staking, eth: Number(e.target.value) } })} />
+              </div>
+              <div style={s.formSection}>
+                <label style={s.formLabel}>Funding</label>
+                <input style={s.formInputSmall} type="number" placeholder="USD" value={balanceForm.funding.usd} onChange={(e) => setBalanceForm({ ...balanceForm, funding: { ...balanceForm.funding, usd: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="BTC" value={balanceForm.funding.btc} onChange={(e) => setBalanceForm({ ...balanceForm, funding: { ...balanceForm.funding, btc: Number(e.target.value) } })} />
+                <input style={s.formInputSmall} type="number" placeholder="ETH" value={balanceForm.funding.eth} onChange={(e) => setBalanceForm({ ...balanceForm, funding: { ...balanceForm.funding, eth: Number(e.target.value) } })} />
+              </div>
+            </div>
+            <button
+              style={[s.btn, balanceSubmitting && { opacity: 0.6 }]}
+              onClick={submitBalances}
+              disabled={balanceSubmitting || !balanceForm.address}
+            >
+              {balanceSubmitting ? 'SETTING…' : 'SET BALANCES'}
+            </button>
+            {balanceError && <div style={s.error}>{balanceError}</div>}
+            {balanceSuccess && <div style={s.success}>Balances updated successfully!</div>}
+          </div>
+          <div style={s.gatewayLink}>
+            <a href={`${GATEWAY_API}/admin/users`} target="_blank" rel="noopener noreferrer" style={s.gatewayLinkText}>
+              → View all users in gateway admin
+            </a>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -230,4 +375,15 @@ const s: Record<string, React.CSSProperties> = {
   tableRow: { display: 'flex', padding: '10px 16px', borderBottom: '1px solid #0f0f1a', gap: 8 },
   cell: { flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   empty: { padding: 32, textAlign: 'center', color: '#444', fontSize: 14 },
+  loading: { padding: 24, textAlign: 'center', color: '#7B61FF', fontSize: 14 },
+  balancesNote: { color: '#666', fontSize: 13, marginBottom: 20, lineHeight: 1.6 },
+  formCard: { backgroundColor: '#0f0f1a', border: '1px solid #1a1a2e', borderRadius: 12, padding: 24, marginBottom: 24 },
+  formGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 },
+  formSection: { display: 'flex', flexDirection: 'column', gap: 8 },
+  formLabel: { fontSize: 11, fontWeight: 700, color: '#7B61FF', letterSpacing: 1.5, textTransform: 'uppercase' },
+  formInput: { padding: '10px 12px', borderRadius: 8, border: '1px solid #1a1a2e', backgroundColor: '#0a0a0f', color: '#E8E8F0', fontSize: 14, width: '100%' },
+  formInputSmall: { padding: '8px 10px', borderRadius: 6, border: '1px solid #1a1a2e', backgroundColor: '#0a0a0f', color: '#E8E8F0', fontSize: 13 },
+  success: { color: '#4CAF50', fontSize: 13, textAlign: 'center', marginTop: 12 },
+  gatewayLink: { textAlign: 'center', marginTop: 16 },
+  gatewayLinkText: { color: '#7B61FF', fontSize: 13, textDecoration: 'none' },
 };
